@@ -2,6 +2,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export type CallsRole = 'host' | 'guest';
 
+export type CallsAccess = 'public' | 'restricted' | 'password';
+
 export type CallsLinkPayload = {
   v: 1;
   room: string;
@@ -9,6 +11,8 @@ export type CallsLinkPayload = {
   title: string;
   nbf: number;
   exp: number;
+  /** Managed rooms (Deck «Salas»): Deck decides on every join whether the room is open. */
+  managed?: boolean;
 };
 
 const CODE_PREFIX = 'c';
@@ -52,7 +56,8 @@ function isPayload(value: unknown): value is CallsLinkPayload {
     payload.title.length <= 120 &&
     Number.isSafeInteger(payload.nbf) &&
     Number.isSafeInteger(payload.exp) &&
-    (payload.exp as number) > (payload.nbf as number)
+    (payload.exp as number) > (payload.nbf as number) &&
+    (payload.managed === undefined || typeof payload.managed === 'boolean')
   );
 }
 

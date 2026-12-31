@@ -58,7 +58,10 @@ export async function POST(request: Request) {
     return validationError();
   }
 
-  const { title, startsAt, endsAt } = body as Record<string, unknown>;
+  const { title, startsAt, endsAt, managed, access, expiresAt } = body as Record<string, unknown>;
+  if (managed === true) {
+    return createManagedRoom(title, access, expiresAt);
+  }
   const start = parseIsoDate(startsAt);
   const end = parseIsoDate(endsAt);
   if (
@@ -97,6 +100,54 @@ export async function POST(request: Request) {
     );
   } catch (error) {
     console.error('Could not create standalone call room', error);
+    return errorResponse(500, 'INTERNAL_ERROR', 'Could not create room');
+  }
+}
+
+// Managed rooms have no event: they open now and Deck closes them (by hand or
+// when they expire). The signed link lasts as long as the room may.
+const MANAGED_WITHOUT_EXPIRY_SECONDS = 5 * 365 * 24 * 60 * 60;
+
+function createManagedRoom(title: unknown, access: unknown, expiresAt: unknown) {
+  const expires = expiresAt === undefined || expiresAt === null ? null : parseIsoDate(expiresAt);
+  if (
+    typeof title !== 'string' ||
+    title.trim().length < 1 ||
+    title.length > MAX_TITLE_LENGTH ||
+    (access !== 'public' && access !== 'restricted' && access !== 'password') ||
+    (expiresAt !== undefined && expiresAt !== null && !expires) ||
+    (expires !== null && expires.getTime() <= Date.now())
+  ) {
+    return validationError();
+  }
+
+  try {
+    const publicUrl = process.env.CALLS_PUBLIC_URL?.replace(/\/+$/, '');
+    if (!publicUrl) {
+      throw new Error('CALLS_PUBLIC_URL is not defined');
+    }
+
+    const room = `sala-${randomUUID()}`;
+    const nbf = Math.floor(Date.now() / 1000);
+    const exp = expires
+      ? Math.floor(expires.getTime() / 1000)
+      : nbf + MANAGED_WITHOUT_EXPIRY_SECONDS;
+    const createCode = (role: CallsRole) =>
+      createCallsCode({ v: 1, room, role, title, nbf, exp, managed: true });
+
+    return NextResponse.json(
+      {
+        roomName: room,
+        title,
+        access,
+        expiresAt: expires ? expires.toISOString() : null,
+        hostUrl: `${publicUrl}/join/${createCode('host')}`,
+        guestUrl: `${publicUrl}/join/${createCode('guest')}`,
+      },
+      { status: 201 },
+    );
+  } catch (error) {
+    console.error('Could not create managed call room', error);
     return errorResponse(500, 'INTERNAL_ERROR', 'Could not create room');
   }
 }

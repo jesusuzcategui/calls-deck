@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { verifyCallsCode } from '../../../lib/calls-link';
 import { consumeCallsRateLimit } from '../../../lib/calls-rate-limit';
 import { WAITING_ATTRIBUTE } from '../../../lib/calls-waiting';
+import { checkManagedRoom } from '../../../lib/deck-check';
 
 export const runtime = 'nodejs';
 
@@ -58,9 +59,12 @@ export async function POST(request: Request) {
     return errorResponse(400, 'VALIDATION_ERROR', 'Invalid join request');
   }
 
-  const { code, name } = body as Record<string, unknown>;
+  const { code, name, password } = body as Record<string, unknown>;
   if (name !== undefined && typeof name !== 'string') {
     return errorResponse(400, 'VALIDATION_ERROR', 'Name must be a string');
+  }
+  if (password !== undefined && (typeof password !== 'string' || password.length > 72)) {
+    return errorResponse(400, 'VALIDATION_ERROR', 'Invalid password');
   }
   if (typeof code !== 'string') {
     return errorResponse(403, 'INVALID_CODE', 'The call link is invalid');
@@ -76,9 +80,21 @@ export async function POST(request: Request) {
     const now = Math.floor(Date.now() / 1000);
     // The host may open the room early. A guest who comes before the window
     // joins the waiting room: connected, but without media until the host admits them.
-    const waiting = payload.role === 'guest' && now < payload.nbf - graceSeconds;
+    let waiting = payload.role === 'guest' && now < payload.nbf - graceSeconds;
     if (now > payload.exp + graceSeconds) {
       return errorResponse(403, 'CALL_ENDED', 'The call has ended');
+    }
+    if (payload.managed) {
+      const check = await checkManagedRoom(
+        payload.room,
+        payload.role,
+        password as string | undefined,
+      );
+      if (!check.ok) {
+        return errorResponse(check.status, check.code, check.message);
+      }
+      // In a restricted room every guest waits for the host.
+      waiting = payload.role === 'guest' && check.access === 'restricted';
     }
 
     const serverUrl = requiredEnvironment('LIVEKIT_URL');

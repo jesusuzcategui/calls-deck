@@ -42,7 +42,13 @@ const JOIN_ERRORS: Record<string, string> = {
   CALL_CANCELLED: 'Esta cita fue cancelada.',
   INVALID_CODE: 'El enlace no es válido. Revisa que lo hayas copiado completo desde el correo.',
   RATE_LIMITED: 'Demasiados intentos. Espera unos minutos y vuelve a intentarlo.',
+  ROOM_CLOSED: 'El anfitrión cerró esta sala.',
+  ROOM_EXPIRED: 'Esta sala ya venció.',
+  ROOM_NOT_FOUND: 'Esta sala ya no existe.',
+  PASSWORD_REQUIRED: 'Esta sala pide contraseña. Escríbela y vuelve a entrar.',
+  PASSWORD_INVALID: 'La contraseña no es correcta.',
 };
+const PASSWORD_ERRORS = new Set(['PASSWORD_REQUIRED', 'PASSWORD_INVALID']);
 const GENERIC_ERROR = 'No se pudo entrar a la llamada. Inténtalo de nuevo en unos minutos.';
 const SHOW_SETTINGS_MENU = process.env.NEXT_PUBLIC_SHOW_SETTINGS_MENU == 'true';
 
@@ -71,6 +77,8 @@ export function PageClientImpl(props: {
     waiting: false,
   });
   const [joinError, setJoinError] = React.useState<string | undefined>(undefined);
+  const [needsPassword, setNeedsPassword] = React.useState(false);
+  const [password, setPassword] = React.useState('');
   const [joining, setJoining] = React.useState(false);
 
   const handlePreJoinSubmit = React.useCallback(
@@ -82,11 +90,17 @@ export function PageClientImpl(props: {
         const resp = await fetch(joinUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: props.code, name: values.username.trim() || undefined }),
+          body: JSON.stringify({
+            code: props.code,
+            name: values.username.trim() || undefined,
+            password: password || undefined,
+          }),
         });
         const data = await resp.json().catch(() => undefined);
         if (!resp.ok) {
-          setJoinError(JOIN_ERRORS[data?.error?.code] ?? GENERIC_ERROR);
+          const code = data?.error?.code;
+          if (PASSWORD_ERRORS.has(code)) setNeedsPassword(true);
+          setJoinError(JOIN_ERRORS[code] ?? GENERIC_ERROR);
           return;
         }
         setCallInfo({ host: data.role === 'host', waiting: data.waiting === true });
@@ -104,7 +118,7 @@ export function PageClientImpl(props: {
         setJoining(false);
       }
     },
-    [props.code],
+    [props.code, password],
   );
   const handlePreJoinError = React.useCallback((e: any) => console.error(e), []);
 
@@ -122,6 +136,25 @@ export function PageClientImpl(props: {
               camLabel="Cámara"
               userLabel="Tu nombre"
             />
+            {needsPassword && (
+              <label
+                style={{
+                  display: 'grid',
+                  gap: '0.25rem',
+                  margin: '1rem auto 0',
+                  maxWidth: '28rem',
+                }}
+              >
+                Contraseña de la sala
+                <input
+                  className="lk-form-control"
+                  type="password"
+                  autoComplete="off"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              </label>
+            )}
             {joinError && (
               <p role="alert" style={{ textAlign: 'center', marginTop: '1rem', maxWidth: '28rem' }}>
                 {joinError}
