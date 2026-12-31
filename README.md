@@ -40,3 +40,107 @@ Steps to get a local dev setup up and running:
 3. Update the missing environment variables in the newly created `.env.local` file.
 4. Run `pnpm dev` to start the development server and visit [http://localhost:3000](http://localhost:3000) to see the result.
 5. Start development 🎉
+
+## Standalone calls API
+
+Deck can create scheduled LiveKit rooms without a database. Configure the server-only variables in
+`.env.example`: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `CALLS_API_KEY`,
+`CALLS_LINK_SECRET` (at least 32 characters), `CALLS_PUBLIC_URL`, and the optional
+`CALL_JOIN_GRACE_MINUTES` (default: `10`). None of these values is exposed to the browser.
+
+### Create a room
+
+`POST /api/rooms` requires `Authorization: Bearer <CALLS_API_KEY>` and a JSON body:
+
+```json
+{
+  "title": "Project meeting",
+  "startsAt": "2027-01-15T15:00:00.000Z",
+  "endsAt": "2027-01-15T16:00:00.000Z"
+}
+```
+
+The title must contain 1-120 characters. Both dates must be ISO-8601 date-times, `endsAt` must be
+later than `startsAt`, and the call cannot last more than 12 hours.
+
+A successful request returns `201`:
+
+```json
+{
+  "roomName": "sala-<uuid>",
+  "title": "Project meeting",
+  "startsAt": "2027-01-15T15:00:00.000Z",
+  "endsAt": "2027-01-15T16:00:00.000Z",
+  "hostUrl": "https://calls.example.com/join/<hostCode>",
+  "guestUrl": "https://calls.example.com/join/<guestCode>"
+}
+```
+
+Each code has the form `c.<payload base64url>.<signature base64url>`. The decoded payload is:
+
+```json
+{
+  "v": 1,
+  "room": "sala-<uuid>",
+  "role": "host",
+  "title": "Project meeting",
+  "nbf": 1768556400,
+  "exp": 1768560000
+}
+```
+
+`nbf` and `exp` are Unix timestamps in seconds. The signature is HMAC-SHA256 with
+`CALLS_LINK_SECRET` over the exact string `calls-link:<payload base64url>`.
+
+### Join a room
+
+`POST /api/join` accepts either role code and an optional display name:
+
+```json
+{
+  "code": "c.<payload>.<signature>",
+  "name": "Ada"
+}
+```
+
+The API verifies the signature and allows access from `nbf - grace` through `exp + grace`,
+inclusive. It returns `200` with a LiveKit token valid for 15 minutes:
+
+```json
+{
+  "serverUrl": "wss://livekit.example.com",
+  "token": "<jwt>",
+  "roomName": "sala-<uuid>"
+}
+```
+
+Host tokens include `roomAdmin`; guest tokens do not. Participant identities are
+`<role>-<uuid>`. If `name` is omitted or blank, the display name is `Anfitrión` for a host and
+`Invitado` for a guest. The endpoint allows 20 attempts per IP every 5 minutes.
+
+The `/join/[code]` client sends only codes beginning with `c.` to this endpoint. Existing two-part
+hub codes continue to use `NEXT_PUBLIC_HUB_URL` and `POST /calls/join` unchanged.
+
+### Errors
+
+Error responses use `{ "error": { "code", "message" } }`; `UNAUTHORIZED` only includes `code`.
+
+| Endpoint     | Status | Code               | Reason                                                 |
+| ------------ | -----: | ------------------ | ------------------------------------------------------ |
+| `/api/rooms` |    401 | `UNAUTHORIZED`     | Missing or incorrect bearer key                        |
+| Both         |    400 | `VALIDATION_ERROR` | Invalid JSON, fields, dates, or duration               |
+| `/api/join`  |    403 | `INVALID_CODE`     | Missing, malformed, or incorrectly signed code         |
+| `/api/join`  |    403 | `CALL_TOO_EARLY`   | Current time is before the grace window                |
+| `/api/join`  |    403 | `CALL_ENDED`       | Current time is after the grace window                 |
+| `/api/join`  |    429 | `RATE_LIMITED`     | More than 20 attempts from one IP in 5 minutes         |
+| Both         |    500 | `INTERNAL_ERROR`   | Missing server configuration or token creation failure |
+
+### Docker
+
+The multi-stage `Dockerfile` uses Node 22 and pnpm, builds Next.js in standalone mode, and starts
+the production server on port `3000`:
+
+```sh
+docker build -t calls-deck .
+docker run --rm -p 3000:3000 --env-file .env.local calls-deck
+```

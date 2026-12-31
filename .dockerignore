@@ -1,0 +1,9 @@
+node_modules
+.next
+.git
+.deck
+.github
+coverage
+.env*
+Dockerfile
+.dockerignore
