@@ -29,6 +29,7 @@ import {
 import { useRouter } from 'next/navigation';
 import { useSetupE2EE } from '@/lib/useSetupE2EE';
 import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
+import { WaitingRoomNotice, WaitingRoomPanel } from '@/lib/WaitingRoom';
 
 // Hub that validates the signed link and issues the LiveKit token (POST /calls/join).
 const HUB_URL = (process.env.NEXT_PUBLIC_HUB_URL ?? '').replace(/\/$/, '');
@@ -65,6 +66,10 @@ export function PageClientImpl(props: {
     undefined,
   );
 
+  const [callInfo, setCallInfo] = React.useState<{ host: boolean; waiting: boolean }>({
+    host: false,
+    waiting: false,
+  });
   const [joinError, setJoinError] = React.useState<string | undefined>(undefined);
   const [joining, setJoining] = React.useState(false);
 
@@ -84,6 +89,7 @@ export function PageClientImpl(props: {
           setJoinError(JOIN_ERRORS[data?.error?.code] ?? GENERIC_ERROR);
           return;
         }
+        setCallInfo({ host: data.role === 'host', waiting: data.waiting === true });
         setPreJoinChoices(values);
         setConnectionDetails({
           serverUrl: data.serverUrl,
@@ -127,6 +133,9 @@ export function PageClientImpl(props: {
         <VideoConferenceComponent
           connectionDetails={connectionDetails}
           userChoices={preJoinChoices}
+          code={props.code}
+          host={callInfo.host}
+          waiting={callInfo.waiting}
           options={{
             codec: props.codec,
             hq: props.hq,
@@ -141,6 +150,9 @@ export function PageClientImpl(props: {
 function VideoConferenceComponent(props: {
   userChoices: LocalUserChoices;
   connectionDetails: ConnectionDetails;
+  code: string;
+  host: boolean;
+  waiting: boolean;
   options: {
     hq: boolean;
     codec: VideoCodec;
@@ -184,6 +196,7 @@ function VideoConferenceComponent(props: {
   }, [props.userChoices, props.options.hq, props.options.codec]);
 
   const room = React.useMemo(() => new Room(roomOptions), []);
+  const [waiting, setWaiting] = React.useState(props.waiting);
 
   React.useEffect(() => {
     if (e2eeEnabled) {
@@ -228,15 +241,9 @@ function VideoConferenceComponent(props: {
         .catch((error) => {
           handleError(error);
         });
-      if (props.userChoices.videoEnabled) {
-        room.localParticipant.setCameraEnabled(true).catch((error) => {
-          handleError(error);
-        });
-      }
-      if (props.userChoices.audioEnabled) {
-        room.localParticipant.setMicrophoneEnabled(true).catch((error) => {
-          handleError(error);
-        });
+      // In the waiting room there is nothing to publish until the host admits us.
+      if (!props.waiting) {
+        enableDevices();
       }
     }
     return () => {
@@ -246,7 +253,38 @@ function VideoConferenceComponent(props: {
     };
   }, [e2eeSetupComplete, room, props.connectionDetails, props.userChoices]);
 
+  React.useEffect(() => {
+    if (!props.waiting) return;
+    const onPermissions = (
+      _prev: unknown,
+      participant: { identity: string; permissions?: { canPublish?: boolean } },
+    ) => {
+      if (participant.identity !== room.localParticipant.identity) return;
+      if (participant.permissions?.canPublish) {
+        setWaiting(false);
+        enableDevices();
+      }
+    };
+    room.on(RoomEvent.ParticipantPermissionsChanged, onPermissions);
+    return () => {
+      room.off(RoomEvent.ParticipantPermissionsChanged, onPermissions);
+    };
+  }, [room, props.waiting, props.userChoices]);
+
   const lowPowerMode = useLowCPUOptimizer(room);
+
+  function enableDevices() {
+    if (props.userChoices.videoEnabled) {
+      room.localParticipant.setCameraEnabled(true).catch((error) => {
+        handleError(error);
+      });
+    }
+    if (props.userChoices.audioEnabled) {
+      room.localParticipant.setMicrophoneEnabled(true).catch((error) => {
+        handleError(error);
+      });
+    }
+  }
 
   const router = useRouter();
   const handleOnLeave = React.useCallback(() => router.push('/?left=1'), [router]);
@@ -275,6 +313,8 @@ function VideoConferenceComponent(props: {
           chatMessageFormatter={formatChatMessageLinks}
           SettingsComponent={SHOW_SETTINGS_MENU ? SettingsMenu : undefined}
         />
+        {props.host && <WaitingRoomPanel code={props.code} />}
+        {waiting && <WaitingRoomNotice onLeave={() => room.disconnect()} />}
         <DebugMode />
         <RecordingIndicator />
       </RoomContext.Provider>

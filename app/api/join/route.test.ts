@@ -102,18 +102,50 @@ describe('POST /api/join', () => {
   });
 
   it.each([
-    { time: START - 601, status: 403, code: 'CALL_TOO_EARLY' },
     { time: START - 600, status: 200, code: undefined },
     { time: END + 600, status: 200, code: undefined },
     { time: END + 601, status: 403, code: 'CALL_ENDED' },
   ])('enforces the grace window at $time', async ({ time, status, code }) => {
     vi.setSystemTime(new Date(time * 1000));
-    const response = await POST(joinRequest({ code: codeFor() }));
+    const response = await POST(joinRequest({ code: codeFor('guest') }));
 
     expect(response.status).toBe(status);
     if (code) {
       expect(await response.json()).toMatchObject({ error: { code } });
     }
+  });
+
+  it('puts an early guest in the waiting room without media', async () => {
+    vi.setSystemTime(new Date((START - 601) * 1000));
+    const response = await POST(joinRequest({ code: codeFor('guest') }));
+
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data).toMatchObject({ role: 'guest', waiting: true });
+    const claims = decodeToken(data.token);
+    expect(claims.video).toMatchObject({
+      canPublish: false,
+      canSubscribe: false,
+      canPublishData: false,
+    });
+    expect(claims.attributes).toMatchObject({ 'calls.waiting': 'true' });
+  });
+
+  it('lets a guest in the window join directly', async () => {
+    const response = await POST(joinRequest({ code: codeFor('guest') }));
+    const data = await response.json();
+    expect(data.waiting).toBe(false);
+    expect(decodeToken(data.token).video.canPublish).toBeUndefined();
+  });
+
+  it('lets the host in before the window but not after it', async () => {
+    vi.setSystemTime(new Date((START - 6 * 3600) * 1000));
+    expect((await POST(joinRequest({ code: codeFor('host') }))).status).toBe(200);
+
+    vi.setSystemTime(new Date((END + 601) * 1000));
+    const late = await POST(joinRequest({ code: codeFor('host') }));
+    expect(late.status).toBe(403);
+    expect(await late.json()).toMatchObject({ error: { code: 'CALL_ENDED' } });
   });
 
   it('limits each IP to 20 attempts per 5 minutes', async () => {
