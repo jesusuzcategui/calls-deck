@@ -30,14 +30,23 @@ import { useRouter } from 'next/navigation';
 import { useSetupE2EE } from '@/lib/useSetupE2EE';
 import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
 
-const CONN_DETAILS_ENDPOINT =
-  process.env.NEXT_PUBLIC_CONN_DETAILS_ENDPOINT ?? '/api/connection-details';
+// Hub that validates the signed link and issues the LiveKit token (POST /calls/join).
+const HUB_URL = (process.env.NEXT_PUBLIC_HUB_URL ?? '').replace(/\/$/, '');
+
+// Mensajes para los errores que devuelve el hub.
+const JOIN_ERRORS: Record<string, string> = {
+  CALL_TOO_EARLY:
+    'Todavía no es la hora de la llamada. Puedes entrar 10 minutos antes de que empiece.',
+  CALL_ENDED: 'Esta llamada ya terminó.',
+  CALL_CANCELLED: 'Esta cita fue cancelada.',
+  INVALID_CODE: 'El enlace no es válido. Revisa que lo hayas copiado completo desde el correo.',
+  RATE_LIMITED: 'Demasiados intentos. Espera unos minutos y vuelve a intentarlo.',
+};
+const GENERIC_ERROR = 'No se pudo entrar a la llamada. Inténtalo de nuevo en unos minutos.';
 const SHOW_SETTINGS_MENU = process.env.NEXT_PUBLIC_SHOW_SETTINGS_MENU == 'true';
 
 export function PageClientImpl(props: {
-  roomName: string;
-  serverUrl?: string;
-  region?: string;
+  code: string;
   hq: boolean;
   codec: VideoCodec;
   singlePeerConnection: boolean;
@@ -56,37 +65,62 @@ export function PageClientImpl(props: {
     undefined,
   );
 
-  // DNS and TLS state is cached by the browser, not the Room, so warming up on a separate Room
-  // speeds up the conference Room's connect.
-  React.useEffect(() => {
-    if (props.serverUrl) {
-      new Room().prepareConnection(props.serverUrl);
-    }
-  }, [props.serverUrl]);
+  const [joinError, setJoinError] = React.useState<string | undefined>(undefined);
+  const [joining, setJoining] = React.useState(false);
 
-  const handlePreJoinSubmit = React.useCallback(async (values: LocalUserChoices) => {
-    setPreJoinChoices(values);
-    const url = new URL(CONN_DETAILS_ENDPOINT, window.location.origin);
-    url.searchParams.append('roomName', props.roomName);
-    url.searchParams.append('participantName', values.username);
-    if (props.region) {
-      url.searchParams.append('region', props.region);
-    }
-    const connectionDetailsResp = await fetch(url.toString());
-    const connectionDetailsData = await connectionDetailsResp.json();
-    setConnectionDetails(connectionDetailsData);
-  }, []);
+  const handlePreJoinSubmit = React.useCallback(
+    async (values: LocalUserChoices) => {
+      setJoinError(undefined);
+      setJoining(true);
+      try {
+        const resp = await fetch(`${HUB_URL}/calls/join`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: props.code, name: values.username.trim() || undefined }),
+        });
+        const data = await resp.json().catch(() => undefined);
+        if (!resp.ok) {
+          setJoinError(JOIN_ERRORS[data?.error?.code] ?? GENERIC_ERROR);
+          return;
+        }
+        setPreJoinChoices(values);
+        setConnectionDetails({
+          serverUrl: data.serverUrl,
+          roomName: data.roomName,
+          participantName: values.username,
+          participantToken: data.token,
+        });
+      } catch (e) {
+        console.error(e);
+        setJoinError(GENERIC_ERROR);
+      } finally {
+        setJoining(false);
+      }
+    },
+    [props.code],
+  );
   const handlePreJoinError = React.useCallback((e: any) => console.error(e), []);
 
   return (
     <main data-lk-theme="default" style={{ height: '100%' }}>
       {connectionDetails === undefined || preJoinChoices === undefined ? (
         <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
-          <PreJoin
-            defaults={preJoinDefaults}
-            onSubmit={handlePreJoinSubmit}
-            onError={handlePreJoinError}
-          />
+          <div>
+            <PreJoin
+              defaults={preJoinDefaults}
+              onSubmit={handlePreJoinSubmit}
+              onError={handlePreJoinError}
+              joinLabel={joining ? 'Entrando…' : 'Entrar a la llamada'}
+              micLabel="Micrófono"
+              camLabel="Cámara"
+              userLabel="Tu nombre"
+            />
+            {joinError && (
+              <p role="alert" style={{ textAlign: 'center', marginTop: '1rem', maxWidth: '28rem' }}>
+                {joinError}
+              </p>
+            )}
+          </div>
         </div>
       ) : (
         <VideoConferenceComponent
@@ -214,10 +248,10 @@ function VideoConferenceComponent(props: {
   const lowPowerMode = useLowCPUOptimizer(room);
 
   const router = useRouter();
-  const handleOnLeave = React.useCallback(() => router.push('/'), [router]);
+  const handleOnLeave = React.useCallback(() => router.push('/?left=1'), [router]);
   const handleError = React.useCallback((error: Error) => {
     console.error(error);
-    alert(`Encountered an unexpected error, check the console logs for details: ${error.message}`);
+    alert(`Ocurrió un error inesperado: ${error.message}`);
   }, []);
   const handleEncryptionError = React.useCallback((error: Error) => {
     console.error(error);
