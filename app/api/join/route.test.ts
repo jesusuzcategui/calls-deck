@@ -108,12 +108,22 @@ describe('POST /api/join', () => {
     { time: END + 601, status: 403, code: 'CALL_ENDED' },
   ])('enforces the grace window at $time', async ({ time, status, code }) => {
     vi.setSystemTime(new Date(time * 1000));
-    const response = await POST(joinRequest({ code: codeFor() }));
+    const response = await POST(joinRequest({ code: codeFor('guest') }));
 
     expect(response.status).toBe(status);
     if (code) {
       expect(await response.json()).toMatchObject({ error: { code } });
     }
+  });
+
+  it('lets the host in before the window but not after it', async () => {
+    vi.setSystemTime(new Date((START - 6 * 3600) * 1000));
+    expect((await POST(joinRequest({ code: codeFor('host') }))).status).toBe(200);
+
+    vi.setSystemTime(new Date((END + 601) * 1000));
+    const late = await POST(joinRequest({ code: codeFor('host') }));
+    expect(late.status).toBe(403);
+    expect(await late.json()).toMatchObject({ error: { code: 'CALL_ENDED' } });
   });
 
   it('limits each IP to 20 attempts per 5 minutes', async () => {

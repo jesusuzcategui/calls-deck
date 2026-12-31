@@ -130,7 +130,7 @@ Error responses use `{ "error": { "code", "message" } }`; `UNAUTHORIZED` only in
 | `/api/rooms` |    401 | `UNAUTHORIZED`     | Missing or incorrect bearer key                        |
 | Both         |    400 | `VALIDATION_ERROR` | Invalid JSON, fields, dates, or duration               |
 | `/api/join`  |    403 | `INVALID_CODE`     | Missing, malformed, or incorrectly signed code         |
-| `/api/join`  |    403 | `CALL_TOO_EARLY`   | Current time is before the grace window                |
+| `/api/join`  |    403 | `CALL_TOO_EARLY`   | Guest link used before the grace window (host may enter early) |
 | `/api/join`  |    403 | `CALL_ENDED`       | Current time is after the grace window                 |
 | `/api/join`  |    429 | `RATE_LIMITED`     | More than 20 attempts from one IP in 5 minutes         |
 | Both         |    500 | `INTERNAL_ERROR`   | Missing server configuration or token creation failure |

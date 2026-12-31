@@ -73,7 +73,8 @@ export async function POST(request: Request) {
 
     const graceSeconds = getGraceMinutes() * 60;
     const now = Math.floor(Date.now() / 1000);
-    if (now < payload.nbf - graceSeconds) {
+    // The host may open the room early; only guests wait for the window.
+    if (payload.role === 'guest' && now < payload.nbf - graceSeconds) {
       return errorResponse(403, 'CALL_TOO_EARLY', 'The call has not started yet');
     }
     if (now > payload.exp + graceSeconds) {
