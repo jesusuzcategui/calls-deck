@@ -3,6 +3,7 @@ import { AccessToken, VideoGrant } from 'livekit-server-sdk';
 import { NextResponse } from 'next/server';
 import { verifyCallsCode } from '../../../lib/calls-link';
 import { consumeCallsRateLimit } from '../../../lib/calls-rate-limit';
+import { WAITING_ATTRIBUTE } from '../../../lib/calls-waiting';
 
 export const runtime = 'nodejs';
 
@@ -73,10 +74,9 @@ export async function POST(request: Request) {
 
     const graceSeconds = getGraceMinutes() * 60;
     const now = Math.floor(Date.now() / 1000);
-    // The host may open the room early; only guests wait for the window.
-    if (payload.role === 'guest' && now < payload.nbf - graceSeconds) {
-      return errorResponse(403, 'CALL_TOO_EARLY', 'The call has not started yet');
-    }
+    // The host may open the room early. A guest who comes before the window
+    // joins the waiting room: connected, but without media until the host admits them.
+    const waiting = payload.role === 'guest' && now < payload.nbf - graceSeconds;
     if (now > payload.exp + graceSeconds) {
       return errorResponse(403, 'CALL_ENDED', 'The call has ended');
     }
@@ -94,15 +94,27 @@ export async function POST(request: Request) {
       identity: `${payload.role}-${randomUUID()}`,
       name: displayName,
       ttl: '15m',
+      attributes: waiting ? { [WAITING_ATTRIBUTE]: 'true' } : undefined,
     });
     const grant: VideoGrant = { roomJoin: true, room: payload.room };
     if (payload.role === 'host') {
       grant.roomAdmin = true;
     }
+    if (waiting) {
+      grant.canPublish = false;
+      grant.canSubscribe = false;
+      grant.canPublishData = false;
+    }
     accessToken.addGrant(grant);
     const token = await accessToken.toJwt();
 
-    return NextResponse.json({ serverUrl, token, roomName: payload.room });
+    return NextResponse.json({
+      serverUrl,
+      token,
+      roomName: payload.room,
+      role: payload.role,
+      waiting,
+    });
   } catch (error) {
     console.error('Could not join standalone call room', error);
     return errorResponse(500, 'INTERNAL_ERROR', 'Could not join room');

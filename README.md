@@ -130,10 +130,27 @@ Error responses use `{ "error": { "code", "message" } }`; `UNAUTHORIZED` only in
 | `/api/rooms` |    401 | `UNAUTHORIZED`     | Missing or incorrect bearer key                        |
 | Both         |    400 | `VALIDATION_ERROR` | Invalid JSON, fields, dates, or duration               |
 | `/api/join`  |    403 | `INVALID_CODE`     | Missing, malformed, or incorrectly signed code         |
-| `/api/join`  |    403 | `CALL_TOO_EARLY`   | Guest link used before the grace window (host may enter early) |
 | `/api/join`  |    403 | `CALL_ENDED`       | Current time is after the grace window                 |
 | `/api/join`  |    429 | `RATE_LIMITED`     | More than 20 attempts from one IP in 5 minutes         |
 | Both         |    500 | `INTERNAL_ERROR`   | Missing server configuration or token creation failure |
+
+### Waiting room
+
+The host link opens the room at any time until the window ends. A guest who
+arrives before the window joins the waiting room: `/api/join` answers with
+`"waiting": true` and a token without publish, subscribe or data permissions.
+The host sees the waiting guests in the call and admits or rejects them:
+
+```http
+POST /api/admit
+Content-Type: application/json
+
+{"code": "c.<host code>", "identity": "guest-<uuid>", "action": "admit"}
+```
+
+`admit` grants the permissions; `reject` removes the guest from the room. Only
+a host code is accepted (`403 INVALID_CODE` otherwise); a LiveKit failure
+answers `502 LIVEKIT_ERROR`.
 
 ### Docker
 
