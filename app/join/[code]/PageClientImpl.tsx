@@ -73,7 +73,8 @@ export function PageClientImpl(props: {
       setJoinError(undefined);
       setJoining(true);
       try {
-        const resp = await fetch(`${HUB_URL}/calls/join`, {
+        const joinUrl = props.code.startsWith('c.') ? '/api/join' : `${HUB_URL}/calls/join`;
+        const resp = await fetch(joinUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ code: props.code, name: values.username.trim() || undefined }),
