@@ -8,6 +8,9 @@ RUN pnpm install --frozen-lockfile
 
 FROM base AS builder
 WORKDIR /app
+# Next inlines NEXT_PUBLIC_* at build time: Coolify passes it as a build arg.
+ARG NEXT_PUBLIC_HUB_URL
+ENV NEXT_PUBLIC_HUB_URL=$NEXT_PUBLIC_HUB_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
