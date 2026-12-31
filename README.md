@@ -152,6 +152,14 @@ Content-Type: application/json
 a host code is accepted (`403 INVALID_CODE` otherwise); a LiveKit failure
 answers `502 LIVEKIT_ERROR`.
 
+### Managed rooms (Deck «Salas»)
+
+`POST /api/rooms` with `{"managed": true, "title", "access": "public|restricted|password", "expiresAt"?}`
+creates a room without an event. Its links open now; on every join calls-deck asks
+Deck (`DECK_URL`, same `CALLS_API_KEY`) at `POST /api/calls/rooms/check` whether the
+room is still open, sends the guest's password if the room asks for one, and lets Deck
+mark the room as used. In a `restricted` room every guest waits for the host.
+
 ### Docker
 
 The multi-stage `Dockerfile` uses Node 22 and pnpm, builds Next.js in standalone mode, and starts
